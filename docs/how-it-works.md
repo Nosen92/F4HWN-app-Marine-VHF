@@ -85,11 +85,17 @@ The PTT comes from the firmware's `get_key()` only, with fail-safe rules:
 - one press, one transmission: afterwards every key waits for all of them to be released.
 
 Up to v1.3 the app also read the PTT on the UV-K1 / UV-K5 V3 PTT pin (PB10), to keep
-transmitting when a key was pressed under PTT. Other radios run these apps too: on a
-UV-K10 Pro that pin is something else, read as "pressed", and v1.3 transmitted at full power
-on channel 16 as soon as it started, ignoring every key, and started again after a power
-cycle (the firmware resumes the last app). v1.4 reads no pin, and the emulator checks
-replay that case.
+transmitting when a key was pressed under PTT. Other radios run these apps too: the
+UV-K10 Pro has its PTT on PC13, and its PB10 is the Bluetooth serial line, which the
+firmware leaves unconfigured, so it reads low, that is "pressed". v1.3 transmitted at full
+power on channel 16 as soon as it started, ignoring every key, and started again after a
+power cycle (the firmware resumes the last app unless a key is held while switching on).
+v1.4 reads no pin, and the emulator checks replay that case.
+
+On the UV-K10 Pro the app interface is the same as on the UV-K1 (same table, key codes,
+load address and .app format; the build from either firmware tree is byte-identical), the
+transmit preparation is the firmware's own, and the app keeps the PA setting the firmware
+computes from the K10 calibration.
 
 ## Display
 
