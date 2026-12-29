@@ -13,7 +13,7 @@ set -euo pipefail
 
 APP="$(basename "$PWD")"            # marine
 APP_NAME="Marine VHF"               # must match APP_TITLE in marine_app.c (self hand-off)
-APP_VER="1.3"
+APP_VER="1.4"
 APP_API_MIN=4                       # tx_prepare, handoff, vfo_stage (3), tx_power (4)
 APP_VMA=${APP_VMA:-0x20000280}      # pinned overlay VMA (Core/py32f071xb.ld)
 OUT="${APP_NAME// /}"               # MarineVHF

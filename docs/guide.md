@@ -54,7 +54,8 @@ Channel entry: the digits appear in the big digits as you type them. A channel i
 soon as no other channel begins with what you typed (3 → 03, 72 → 72, 1019 → 1019), else
 after a 1 s pause (1 → 01, 10 → 10, 20 → 20). Typing that matches no channel shows NO SUCH
 CHANNEL; PTT drops a channel being typed.
-While transmitting, the other keys do nothing (no channel change under PTT).
+Pressing any other key while transmitting ends the transmission (the key itself does
+nothing); PTT keys again only after every key is released.
 
 ## Display
 

@@ -61,8 +61,9 @@ class Marine(S.Emu):
         super().__init__(APP_DIR, FIRMWARE, scenario)
         self.log = []          # (T ms, event, value)
         self.bk[0x78] = scenario.get("reg78", 0x5048)   # squelch thresholds (0: SQL off)
-        # PTT on its pin (PB10, GPIOB_IDR bit 10, low when pressed): held while a PTT key
-        # event of the scenario lasts, or over "ptt_hold" (start, end) ms
+        # The UV-K1 PTT pin (PB10, GPIOB_IDR bit 10, low when pressed): held while a PTT
+        # key event lasts, or over "ptt_hold" (start, end) ms, which stands for a radio
+        # where that pin reads "pressed" (v1.3 read it; v1.4 must not care)
         self.u.hook_add(S.UC_HOOK_MEM_READ, self.on_ptt_pin, begin=0x50000410, end=0x50000413)
 
     def on_ptt_pin(self, u, access, addr, size, value, data):
@@ -231,13 +232,39 @@ e = run("menu16", cfg=cfg(1078, prev=16), keys=S.presses(500, "MENU", "MENU"), s
 seq = [round(v / 100) for t, ev, v in e.log if ev == "freq" and t > 400]
 expect(seq == [156800, 156925], f"MENU: 16, MENU again: back to 1078: {seq}")
 
-print("PTT with a key:")
-e = run("ptt-key", cfg=cfg(72), ptt_hold=(500, 1500), keys=[(900, K["UP"], 150)], shots=[("main", 2000)])
-ev = [(n, round(t)) for t, n, v in e.log if n in ("tx_carrier", "tx_end")]
-f_tx = sorted({v for t, n, v in e.log if n == "freq" and 500 <= t < 1500})
-expect([n for n, t in ev] == ["tx_carrier", "tx_end"] and ev[1][1] >= 1500,
-       f"UP pressed under PTT: one key-up, one tx_end at release ({ev})")
-expect(f_tx == [15662500], f"no channel change under PTT: TX stayed on 72 ({[mhz(f) for f in f_tx]})")
+print("PTT safety (the UV-K10 Pro report):")
+def tx_events(e):
+    return [(n, round(t)) for t, n, v in e.log if n in ("tx_prepare", "tx_carrier", "tx_end")]
+
+# The bug: on a UV-K10 Pro, the UV-K1's PTT pin (PB10) read as pressed and the
+# app keyed up at launch, ignoring every key. The app must not read the pin.
+e = run("ptt-pin-stuck", cfg=cfg(72), ptt_hold=(0, 9e9),
+        keys=S.presses(1000, "UP") + [(3000, K["EXIT"], 150)], shots=[("main", 2500), ("end", 3600)])
+seq = [f for t, f in tuned(e, 900)]
+expect(not tx_events(e), f"PTT pin reading 'pressed' from power-on: no transmission ({tx_events(e)})")
+expect(seq[:1] == [156575] and e.returned, f"keys still work (UP: 72 -> 71, {seq[:1]}) and EXIT leaves the app ({e.returned})")
+
+# PTT reported held from the start (resumed at power-on with PTT down, or a
+# stuck PTT): no transmission until it has been seen released.
+e = run("ptt-held-at-launch", cfg=cfg(72), keys=[(0, K["PTT"], 3000), (4000, K["PTT"], 500)],
+        shots=[("main", 5000)])
+ev = tx_events(e)
+expect([n for n, t in ev] == ["tx_prepare", "tx_carrier", "tx_end"] and 4000 <= ev[0][1] < 4100 and 4500 <= ev[2][1] < 4600,
+       f"PTT held at launch for 3 s: nothing; released, then pressed at 4000: one transmission ({ev})")
+e = run("ptt-stuck", cfg=cfg(72), keys=[(0, K["PTT"], 9e9)], shots=[("main", 6000)])
+expect(not tx_events(e), f"PTT reported held for 6 s from launch: no transmission ({tx_events(e)})")
+
+# A key under PTT: get_key() gives the keypad priority (listed first here, as
+# in the firmware), so the PTT is hidden: the transmission ends, the key does
+# nothing, and PTT keys again only after everything is released.
+e = run("ptt-key", cfg=cfg(72), keys=[(900, K["UP"], 150), (500, K["PTT"], 1500), (2500, K["PTT"], 300)],
+        shots=[("main", 3200)])
+ev = tx_events(e)
+f_after = [f for t, f in tuned(e, 600)]
+expect([n for n, t in ev] == ["tx_prepare", "tx_carrier", "tx_end", "tx_prepare", "tx_carrier", "tx_end"]
+       and 900 <= ev[2][1] < 950 and ev[3][1] >= 2500,
+       f"UP under PTT: TX ends at the key, no re-key while PTT stays held, next TX on a new press ({ev})")
+expect(all(f == 156625 for f in f_after), f"UP under PTT changes nothing: still on 72 ({sorted(set(f_after))})")
 
 print("transmit:")
 e = run("tx-seq", cfg=cfg(1, hi=False), keys=[(500, K["PTT"], 1000)], shots=[("main", 2000)])
