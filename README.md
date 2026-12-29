@@ -35,7 +35,9 @@ cd <firmware>/App/apps/marine && ./build.sh      # needs arm-none-eabi-gcc, pyth
 More: [guide](docs/guide.md), [channel plan](docs/channel-plan.md),
 [how it works](docs/how-it-works.md).
 
-Experimental. Transmitting on marine VHF requires a licence; `MARINE_TX=0 ./build.sh`
+Experimental. Written for the UV-K1 / UV-K5 V3. Since v1.4 it should also run on the
+UV-K10 Pro (same app interface), but it has not been tested on that radio yet.
+Transmitting on marine VHF requires a licence; `MARINE_TX=0 ./build.sh`
 builds a receive-only app.
 
 ## License

@@ -148,12 +148,6 @@ static bool chEntryComplete(uint16_t v, uint8_t n){
 #define R30_RX 0xBFF1u        /* as BK4819_RX_TurnOn                            */
 #define R30_TX 0xC1FEu        /* as BK4819_TxOn_Beep: mic ADC, TX DSP, PA gain  */
 
-/* PTT, read on its pin as GPIO_IsPttPressed() does (PB10, low when pressed):
- * get_key() gives the keypad priority, so a key pressed during a transmission
- * would hide the PTT. No API service reads it alone. */
-#define GPIOB_IDR (*(volatile const uint32_t *)0x50000410u)
-#define PTT_PIN   (1u << 10)
-
 /* tx_power levels (OUTPUT_POWER_*). LOW4 is about 0.5 W: inside the 0.1-1 W of
  * EN 301 178 even with spread between radios. HIGH is about 5 W (6 W max). */
 #define PWR_LO 4u
@@ -188,7 +182,8 @@ static struct {
     uint8_t  phase;           /* blink phase (512 ms) of the last frame drawn   */
     bool     hi, dw;          /* settings                                       */
     bool     on16;            /* dual watch holds the receiver on 16            */
-    bool     tx, pttHeld;     /* transmitting; PTT still held after a refusal   */
+    bool     tx;              /* transmitting                                   */
+    bool     release;         /* keys and PTT wait until nothing is held        */
     bool     open, spk, mon;  /* squelch, speaker amplifier, monitor            */
     bool     sqlOff;          /* radio squelch level 0: dual watch cannot work  */
     bool     running, dirty;
@@ -317,21 +312,29 @@ static void txOff(void){
 }
 #endif
 
-static void ptt(bool down, uint32_t now){
-    if (!down){
-#if MARINE_TX
-        if (g.tx) txOff();
-#endif
-        g.pttHeld = false;
-        return;
-    }
-    if (g.pttHeld) return;
-    g.entry = 0;                       /* PTT drops a channel being typed */
+/* PTT, from get_key() only. It is never read on a pin: the pins differ between
+ * the radios that run these apps (a UV-K10 Pro does not have the UV-K1's PTT on
+ * PB10). Fail-safe rules:
+ *  - a transmission needs a PTT press that follows a moment with nothing held
+ *    (g.release): a PTT seen held when the app starts, or stuck, never keys;
+ *  - it lasts while get_key() reports PTT and nothing else: get_key() gives
+ *    the keypad priority, so any other key ends it (and does nothing itself),
+ *    as do the release and the 5-minute time-out;
+ *  - one press, one transmission: after it, everything waits for release. */
+static void ptt(uint8_t key, uint32_t now){
 #if MARINE_TX
     if (g.tx){
-        if (now - g.tTx >= TOT_MS){ txOff(); message("TX TIMEOUT"); g.pttHeld = true; }
+        if (key == APP_KEY_PTT && now - g.tTx < TOT_MS) return;
+        txOff();
+        if (key == APP_KEY_PTT) message("TX TIMEOUT");
+        g.release = key != APP_KEY_INVALID;
         return;
     }
+#endif
+    if (key != APP_KEY_PTT || g.release) return;
+    g.release = true;
+    g.entry = 0;                       /* PTT drops a channel being typed */
+#if MARINE_TX
     const char *why = txRefusal();
     if (!why){ txOn(); return; }
     message(why);
@@ -339,7 +342,6 @@ static void ptt(bool down, uint32_t now){
     (void)now;
     message("RECEIVE ONLY");
 #endif
-    g.pttHeld = true;
 }
 
 /* ---- keys ---- */
@@ -561,6 +563,7 @@ void app_main(const app_api_t *api){
     }
     api->asset_read(0, g.gw, sizeof g.gw);     /* the big digits' widths */
     g.key = APP_KEY_INVALID;
+    g.release = true;                  /* nothing acts before all keys are seen up */
     g.running = true;
     api->backlight_on();
     selectCh(g.ch);
@@ -571,13 +574,14 @@ void app_main(const app_api_t *api){
         uint8_t key = api->get_key();
         if (key >= APP_KEY_INVALID) key = APP_KEY_INVALID;   /* saver events */
 
-        ptt(key == APP_KEY_PTT || (GPIOB_IDR & PTT_PIN) == 0u, now);
+        if (key == APP_KEY_INVALID) g.release = false;     /* nothing held: armed */
+        ptt(key, now);
         if (key != g.key){
             g.key = key;
             g.tKey = now;
-            /* keys do nothing while transmitting (no channel change under PTT) */
-            if (key != APP_KEY_INVALID && key != APP_KEY_PTT && !g.tx) onKey(key, now);
-        } else if (key != APP_KEY_INVALID && !g.tx && now - g.tKey >= REPEAT_DELAY_MS &&
+            /* keys do nothing while transmitting, nor before a release */
+            if (key != APP_KEY_INVALID && key != APP_KEY_PTT && !g.tx && !g.release) onKey(key, now);
+        } else if (key != APP_KEY_INVALID && !g.tx && !g.release && now - g.tKey >= REPEAT_DELAY_MS &&
                    now - g.tRepeat >= REPEAT_MS){
             const int8_t dir = api->nav_dir(key);     /* UP/DOWN held: repeat */
             if (dir){ g.tRepeat = now; step(dir); }

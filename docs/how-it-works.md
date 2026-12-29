@@ -75,10 +75,27 @@ lock, battery):
 On release, `tx_end()` (PA off, the VFO's RX registers) and the working channel is tuned
 again. A transmission is cut after 5 minutes (stuck PTT); PTT must then be released.
 
-The PTT is read on its pin (PB10, as the firmware's `GPIO_IsPttPressed()`), not only
-through `get_key()`: the firmware gives the keypad priority over the PTT, so a key pressed
-during a transmission would otherwise look like a PTT release (TX off, the key acted on,
-TX on again). Other keys are ignored while transmitting.
+The PTT comes from the firmware's `get_key()` only, with fail-safe rules:
+
+- a transmission needs a PTT press that comes after a moment with no key held: a PTT seen
+  held when the app starts (after a power-on resume, say) or stuck never transmits;
+- it lasts only while `get_key()` reports PTT. The firmware gives the keypad priority over
+  the PTT, so any other key ends the transmission (and does nothing itself), as do the PTT
+  release and the 5-minute time-out;
+- one press, one transmission: afterwards every key waits for all of them to be released.
+
+Up to v1.3 the app also read the PTT on the UV-K1 / UV-K5 V3 PTT pin (PB10), to keep
+transmitting when a key was pressed under PTT. Other radios run these apps too: the
+UV-K10 Pro has its PTT on PC13, and its PB10 is the Bluetooth serial line, which the
+firmware leaves unconfigured, so it reads low, that is "pressed". v1.3 transmitted at full
+power on channel 16 as soon as it started, ignoring every key, and started again after a
+power cycle (the firmware resumes the last app unless a key is held while switching on).
+v1.4 reads no pin, and the emulator checks replay that case.
+
+On the UV-K10 Pro the app interface is the same as on the UV-K1 (same table, key codes,
+load address and .app format; the build from either firmware tree is byte-identical), the
+transmit preparation is the firmware's own, and the app keeps the PA setting the firmware
+computes from the K10 calibration.
 
 ## Display
 
@@ -143,8 +160,9 @@ goes back to, HI/LO, dual watch.
 - `tools/screenshots.py` runs the ARM binary in the firmware's own overlay emulator
   (`App/apps/app_screenshot.py`: Unicorn, on top of the built Fusion ELF, with the
   firmware's real drawing code) with a simulated squelch, saves the screens in docs/img,
-  and checks the radio sequences: dual-watch timing, the TX key-up order, a key pressed
-  under PTT, the keys (`nav_dir`, digit entry, MENU), the power rules and the VFO staging.
+  and checks the radio sequences: dual-watch timing, the TX key-up order, the PTT safety
+  rules (a PTT pin reading "pressed", PTT held at launch or stuck, a key pressed under PTT),
+  the keys (`nav_dir`, digit entry, MENU), the power rules and the VFO staging.
 
 Not tested yet: anything on a real radio. Squelch timing after a retune, the PLL lock time
 in TX, deviation and power on the marine channels, and the UV-K5 V3 are unverified.
